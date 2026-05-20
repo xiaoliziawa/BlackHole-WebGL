@@ -9,7 +9,7 @@ import bufferDSourceRaw from '../shaders/bufferD.glsl?raw'
 import imageSourceRaw from '../shaders/image.glsl?raw'
 
 const canvasHost = ref(null)
-const quality = ref(0.82)
+const quality = ref(1)
 const exposure = ref(0.78)
 const zoomDistance = ref(10)
 
@@ -147,7 +147,11 @@ function preprocessShader(source, { iterations = null, starfield = false } = {})
         `color *= 0.0001;
 
     vec3 starsFrom = vec3(1.0 + iTime * 0.002, 0.5 + iTime * 0.001, 0.5);
-    vec3 stars = kaliStars(starsFrom, normalize(starRay) * KALI_ZOOM);
+    vec2 screenCenter = (fragCoord.xy / iResolution.xy - 0.5) * vec2(iResolution.x / iResolution.y, 1.0);
+    float screenRadius = length(screenCenter);
+    float lensBand = smoothstep(1.25, 0.22, closestSingularity) * smoothstep(0.12, 0.55, closestSingularity) * smoothstep(0.62, 0.12, screenRadius);
+    vec3 starDir = normalize(mix(starRay, eyevec, lensBand * 0.82));
+    vec3 stars = kaliStars(starsFrom, starDir * KALI_ZOOM);
     vec2 screenUv = fragCoord.xy / iResolution.xy;
     float backgroundVignette = smoothstep(1.18, 0.18, length((screenUv - 0.5) * vec2(iResolution.x / iResolution.y, 1.0)));
     float horizonOcclusion = smoothstep(0.78, 2.10, closestSingularity);
@@ -180,7 +184,23 @@ void main() {
 }
 
 function preprocessImageShader(source) {
-  return preprocessShader(source.replace('color *= 200.0;', 'color *= 145.0 * uExposure;'))
+  return preprocessShader(
+    source
+      .replace(
+        'vec3 color = ColorFetch(uv);',
+        `vec3 color = ColorFetch(uv);
+    vec2 texel = 1.0 / iResolution.xy;
+    vec3 blur4 = (
+      ColorFetch(uv + vec2(texel.x, 0.0)) +
+      ColorFetch(uv - vec2(texel.x, 0.0)) +
+      ColorFetch(uv + vec2(0.0, texel.y)) +
+      ColorFetch(uv - vec2(0.0, texel.y))
+    ) * 0.25;
+    color = max(vec3(0.0), color + (color - blur4) * 0.42);`
+      )
+      .replace('color += GetBloom(uv) * 0.08;', 'color += GetBloom(uv) * 0.045;')
+      .replace('color *= 200.0;', 'color *= 132.0 * uExposure;')
+  )
 }
 
 function createNoiseTexture() {
@@ -333,7 +353,7 @@ function targetSetup() {
 
 function materialSetup() {
   renderMaterials = [
-    createMaterial(bufferASourceRaw, { iterations: 150, starfield: true }),
+    createMaterial(bufferASourceRaw, { iterations: 220, starfield: true }),
     createMaterial(bufferBSourceRaw),
     createMaterial(bufferCSourceRaw),
     createMaterial(bufferDSourceRaw),
